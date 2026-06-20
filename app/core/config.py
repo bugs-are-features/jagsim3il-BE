@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "jagsim3il API Server"
+    app_base_url: str = "http://localhost:8080"
     debug: bool = False
 
     postgres_host: str = "localhost"
@@ -21,6 +22,26 @@ class Settings(BaseSettings):
     postgres_db: str = "jagsim3il_db"
 
     proxy_trusted_hosts: str = "*"
+
+    smtp_enabled: bool = False
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+
+    @property
+    def smtp_sender(self) -> str:
+        return self.smtp_from or self.smtp_user
+
+    def build_verify_email_url(self, token: str) -> str:
+        base = self.app_base_url.rstrip("/")
+        return f"{base}/api/v1/user/verify-email?token={token}"
+
+    def build_reset_password_url(self, token: str) -> str:
+        base = self.app_base_url.rstrip("/")
+        return f"{base}/api/v1/user/reset-password?token={token}"
 
     @property
     def database_url(self) -> str:
