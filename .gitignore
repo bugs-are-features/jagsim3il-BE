@@ -16,3 +16,7 @@ build/
 .ruff_cache/
 .coverage
 htmlcov/
+
+# 인증 첨부파일 저장 디렉터리 (프로젝트 루트 기준)
+/db/
+/uploads/

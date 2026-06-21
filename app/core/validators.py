@@ -173,6 +173,25 @@ def validate_auth_yn(value: str) -> str:
     return normalized
 
 
+def validate_auth_tp(value: int) -> int:
+    from app.core.challenge_constants import AUTH_TYPES
+
+    try:
+        normalized = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("auth_tp는 1, 2, 3 중 하나여야 합니다.") from exc
+    if normalized not in AUTH_TYPES:
+        raise ValueError("auth_tp는 1(텍스트), 2(이미지), 3(비디오) 중 하나여야 합니다.")
+    return normalized
+
+
+def validate_required_yn(value: str) -> str:
+    normalized = str(value).strip().upper()
+    if normalized not in ("Y", "N"):
+        raise ValueError("required는 Y 또는 N이어야 합니다.")
+    return normalized
+
+
 def validate_cert_days(value: dict[str, bool]) -> dict[str, bool]:
     required_keys = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
     if set(value.keys()) != set(required_keys):

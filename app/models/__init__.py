@@ -1,6 +1,7 @@
 from app.db.base import Base
 from app.models.challenge import (
     Chal,
+    ChalAuthSet,
     ChalJoinInfo,
     ChalPromise,
     ChalPromiseCert,
@@ -25,6 +26,7 @@ __all__ = [
     "Session",
     "SessionDisable",
     "Chal",
+    "ChalAuthSet",
     "ChalJoinInfo",
     "ChalUser",
     "ChalPromise",

@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:8080"
     debug: bool = False
 
+    # 인증 첨부파일(이미지/비디오) 저장 루트. 프로젝트 루트 기준 상대 경로 또는 절대 경로.
+    upload_dir: str = "db"
+    # 서버 디스크 사용률이 이 비율 이상이면 업로드를 거부한다.
+    disk_usage_limit: float = 0.80
+
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_user: str = "postgres"

@@ -3,8 +3,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.challenge_constants import AuthTp, RequiredYn
 from app.core.validators import (
     validate_auth_cd,
+    validate_auth_tp,
     validate_auth_yn,
     validate_cert_content,
     validate_challenge_desc,
@@ -14,11 +16,43 @@ from app.core.validators import (
     validate_join_cd,
     validate_penalty_desc,
     validate_promise_desc,
+    validate_required_yn,
     validate_yymmdd,
 )
 
 ChallengeStatus = Literal["preparing", "active", "ended"]
 AuthYn = Literal["Y", "N"]
+
+
+class AuthSetItem(BaseModel):
+    auth_tp: int = Field(..., description="인증 타입 (1: 텍스트, 2: 이미지, 3: 비디오)")
+    required: RequiredYn = Field("N", description="필수 여부 (Y: 필수, N: 선택)")
+
+    @field_validator("auth_tp", mode="before")
+    @classmethod
+    def check_auth_tp(cls, value: int) -> int:
+        return validate_auth_tp(value)
+
+    @field_validator("required", mode="before")
+    @classmethod
+    def check_required(cls, value: str) -> str:
+        return validate_required_yn(value)
+
+
+def _validate_auth_set(items: list[AuthSetItem]) -> list[AuthSetItem]:
+    if not items:
+        raise ValueError("인증 타입은 최소 1개 이상 설정해야 합니다.")
+    seen = [item.auth_tp for item in items]
+    if len(seen) != len(set(seen)):
+        raise ValueError("인증 타입(auth_tp)은 중복될 수 없습니다.")
+    if not any(item.required == "Y" for item in items):
+        raise ValueError("필수 인증 방식은 최소 1개 이상 설정해야 합니다.")
+    return items
+
+
+class AuthSetDto(BaseModel):
+    auth_tp: AuthTp
+    required: RequiredYn
 
 
 class CertDaysDto(BaseModel):
@@ -56,12 +90,19 @@ class CreateChallengeRequest(BaseModel):
             "example": {
                 "title": "아침 러닝 챌린지",
                 "desc": "매일 아침 함께 달려요",
+                "auth_set": [
+                    {"auth_tp": 1, "required": "N"},
+                    {"auth_tp": 2, "required": "Y"},
+                ],
             }
         }
     )
 
     title: str = Field(..., description="챌린지 이름")
     desc: str = Field(..., description="챌린지 설명")
+    auth_set: list[AuthSetItem] = Field(
+        ..., description="인증 타입 설정 (최소 1개, auth_tp 중복 불가)"
+    )
 
     @field_validator("title", mode="before")
     @classmethod
@@ -72,6 +113,33 @@ class CreateChallengeRequest(BaseModel):
     @classmethod
     def check_desc(cls, value: str) -> str:
         return validate_challenge_desc(value)
+
+    @field_validator("auth_set", mode="after")
+    @classmethod
+    def check_auth_set(cls, value: list[AuthSetItem]) -> list[AuthSetItem]:
+        return _validate_auth_set(value)
+
+
+class UpsertAuthSetRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "auth_set": [
+                    {"auth_tp": 1, "required": "N"},
+                    {"auth_tp": 2, "required": "Y"},
+                ],
+            }
+        }
+    )
+
+    auth_set: list[AuthSetItem] = Field(
+        ..., description="인증 타입 설정 (최소 1개, auth_tp 중복 불가)"
+    )
+
+    @field_validator("auth_set", mode="after")
+    @classmethod
+    def check_auth_set(cls, value: list[AuthSetItem]) -> list[AuthSetItem]:
+        return _validate_auth_set(value)
 
 
 class StartChallengeRequest(BaseModel):
@@ -192,16 +260,11 @@ class UpsertPromiseRequest(BaseModel):
         return validate_promise_desc(value)
 
 
-class CreateCertRequest(BaseModel):
-    content: str = Field(..., description="인증 텍스트 메모")
+class SubmitTextCertRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"content": "오늘도 인증 완료!"}}
+    )
 
-    @field_validator("content", mode="before")
-    @classmethod
-    def check_content(cls, value: str) -> str:
-        return validate_cert_content(value)
-
-
-class UpdateCertRequest(BaseModel):
     content: str = Field(..., description="인증 텍스트 메모")
 
     @field_validator("content", mode="before")
@@ -229,6 +292,7 @@ class ChallengeDto(BaseModel):
     status: ChallengeStatus
     owner: OwnerBriefDto
     member_count: int
+    auth_set: list[AuthSetDto]
     is_owner: bool
     is_member: bool
 
@@ -251,6 +315,7 @@ class ChallengeLookupDto(BaseModel):
     owner: OwnerBriefDto
     member_count: int
     auth_yn: AuthYn
+    auth_set: list[AuthSetDto]
     is_member: bool
     is_owner: bool
 
@@ -281,10 +346,24 @@ class MemberPromiseDto(BaseModel):
     promise: PromiseDto | None
 
 
+class CertFileDto(BaseModel):
+    name: str  # 업로드 원본 파일명
+    size: int  # 바이트
+    url: str  # 다운로드 URL
+    uploaded_at: datetime
+
+
+class CertTextDto(BaseModel):
+    content: str
+    uploaded_at: datetime
+
+
 class CertDto(BaseModel):
     cert_date: date
     status: Literal["uploaded", "missed"]
-    content: str | None
+    text: CertTextDto | None = None
+    image: CertFileDto | None = None
+    video: CertFileDto | None = None
     created_at: datetime
     updated_at: datetime
 

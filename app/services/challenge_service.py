@@ -1,8 +1,13 @@
 from datetime import date, datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.challenge_constants import (
+    AUTH_TP_IMAGE,
+    AUTH_TP_TEXT,
+    AUTH_TP_VIDEO,
+)
 from app.core.challenge_utils import (
     apply_cert_days_to_promise,
     cert_days_from_promise,
@@ -15,10 +20,13 @@ from app.core.challenge_utils import (
     parse_yymmdd_hhmm,
     today_kst,
 )
+from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.file_storage import delete_file, resolve_file_path, save_upload
 from app.core.validators import validate_challenge_period
 from app.models.challenge import (
     Chal,
+    ChalAuthSet,
     ChalJoinInfo,
     ChalPromise,
     ChalPromiseCert,
@@ -27,8 +35,12 @@ from app.models.challenge import (
 )
 from app.models.user import User
 from app.schemas.challenge import (
+    AuthSetDto,
+    AuthSetItem,
     CertDaysDto,
     CertDto,
+    CertFileDto,
+    CertTextDto,
     ChallengeDto,
     ChallengeLookupDto,
     ChallengeSummaryDto,
@@ -55,7 +67,11 @@ def _get_user(db: Session, user_id: str) -> User:
 def _get_challenge(db: Session, chal_id: str) -> Chal:
     challenge = db.scalar(
         select(Chal)
-        .options(joinedload(Chal.owner), joinedload(Chal.join_info))
+        .options(
+            joinedload(Chal.owner),
+            joinedload(Chal.join_info),
+            selectinload(Chal.auth_sets),
+        )
         .where(Chal.chal_id == chal_id)
     )
     if challenge is None:
@@ -167,6 +183,47 @@ def _to_owner_brief(user: User) -> OwnerBriefDto:
     return OwnerBriefDto(id=user.id, alias=user.alias)
 
 
+def _to_auth_set_dtos(challenge: Chal) -> list[AuthSetDto]:
+    return [
+        AuthSetDto(auth_tp=a.auth_tp, required=a.required)  # type: ignore[arg-type]
+        for a in sorted(challenge.auth_sets, key=lambda x: x.auth_tp)
+    ]
+
+
+def _auth_set_map(challenge: Chal) -> dict[int, str]:
+    """챌린지에 설정된 인증 타입 -> 필수 여부(Y/N) 매핑."""
+    return {a.auth_tp: a.required for a in challenge.auth_sets}
+
+
+def _require_auth_tp_enabled(challenge: Chal, auth_tp: int) -> None:
+    if auth_tp not in _auth_set_map(challenge):
+        raise AppError(400, "이 챌린지에서 사용하지 않는 인증 타입입니다.")
+
+
+def _build_cert_file_url(chal_id: str, auth_tp: int, stored_name: str) -> str:
+    base = get_settings().app_base_url.rstrip("/")
+    return f"{base}/api/v1/challenge/{chal_id}/certs/file/{auth_tp}/{stored_name}"
+
+
+def _recompute_cert_status(challenge: Chal, cert: ChalPromiseCert) -> None:
+    """인증 타입별 필수 항목이 모두 제출되었는지로 당일 인증 유효성을 판정한다."""
+    auth_map = _auth_set_map(challenge)
+    required_tps = {tp for tp, req in auth_map.items() if req == "Y"}
+
+    submitted: set[int] = set()
+    if cert.text_content is not None:
+        submitted.add(AUTH_TP_TEXT)
+    if cert.image_file_name is not None:
+        submitted.add(AUTH_TP_IMAGE)
+    if cert.video_file_name is not None:
+        submitted.add(AUTH_TP_VIDEO)
+
+    if submitted and required_tps.issubset(submitted):
+        cert.status = "uploaded"
+    else:
+        cert.status = "missed"
+
+
 def _to_challenge_dto(
     db: Session,
     challenge: Chal,
@@ -190,6 +247,7 @@ def _to_challenge_dto(
         status=get_challenge_status(challenge),
         owner=_to_owner_brief(owner),
         member_count=_member_count(db, challenge.chal_id),
+        auth_set=_to_auth_set_dtos(challenge),
         is_owner=is_owner,
         is_member=is_member,
     )
@@ -222,11 +280,38 @@ def _to_promise_dto(promise: ChalPromise) -> PromiseDto:
     )
 
 
-def _to_cert_dto(cert: ChalPromiseCert) -> CertDto:
+def _to_cert_dto(cert: ChalPromiseCert, chal_id: str) -> CertDto:
+    text = None
+    if cert.text_content is not None:
+        text = CertTextDto(
+            content=cert.text_content,
+            uploaded_at=cert.text_uploaded_at or cert.updated_at,
+        )
+
+    image = None
+    if cert.image_file_name is not None:
+        image = CertFileDto(
+            name=cert.image_org_name or cert.image_file_name,
+            size=cert.image_size or 0,
+            url=_build_cert_file_url(chal_id, AUTH_TP_IMAGE, cert.image_file_name),
+            uploaded_at=cert.image_uploaded_at or cert.updated_at,
+        )
+
+    video = None
+    if cert.video_file_name is not None:
+        video = CertFileDto(
+            name=cert.video_org_name or cert.video_file_name,
+            size=cert.video_size or 0,
+            url=_build_cert_file_url(chal_id, AUTH_TP_VIDEO, cert.video_file_name),
+            uploaded_at=cert.video_uploaded_at or cert.updated_at,
+        )
+
     return CertDto(
         cert_date=cert.cert_date,
         status=cert.status,  # type: ignore[arg-type]
-        content=cert.content,
+        text=text,
+        image=image,
+        video=video,
         created_at=cert.created_at,
         updated_at=cert.updated_at,
     )
@@ -282,6 +367,7 @@ def create_challenge(
     owner: UserDto,
     title: str,
     desc: str,
+    auth_set: list[AuthSetItem],
 ) -> ChallengeDto:
     owner_user = db.scalar(select(User).where(User.id == owner.id))
     if owner_user is None:
@@ -296,10 +382,43 @@ def create_challenge(
     db.flush()
 
     db.add(ChalUser(chal_id=challenge.chal_id, user_id=owner_user.user_id))
+    for item in auth_set:
+        db.add(
+            ChalAuthSet(
+                chal_id=challenge.chal_id,
+                auth_tp=item.auth_tp,
+                required=item.required,
+            )
+        )
     db.commit()
     db.refresh(challenge)
     challenge.owner = owner_user
     return _to_challenge_dto(db, challenge, viewer_user_id=owner_user.user_id)
+
+
+def upsert_auth_set(
+    db: Session,
+    *,
+    chal_id: str,
+    user_id: str,
+    auth_set: list[AuthSetItem],
+) -> ChallengeDto:
+    challenge = _get_challenge(db, chal_id)
+    _require_owner(challenge, user_id)
+    _require_preparing(challenge)
+
+    db.query(ChalAuthSet).filter(ChalAuthSet.chal_id == chal_id).delete()
+    for item in auth_set:
+        db.add(
+            ChalAuthSet(
+                chal_id=chal_id,
+                auth_tp=item.auth_tp,
+                required=item.required,
+            )
+        )
+    db.commit()
+    db.refresh(challenge)
+    return _to_challenge_dto(db, challenge, viewer_user_id=user_id)
 
 
 def list_challenges(
@@ -347,6 +466,7 @@ def lookup_challenge_by_join_cd(
         select(ChalJoinInfo)
         .options(
             joinedload(ChalJoinInfo.challenge).joinedload(Chal.owner),
+            joinedload(ChalJoinInfo.challenge).selectinload(Chal.auth_sets),
         )
         .where(ChalJoinInfo.join_cd == join_cd)
     ).all()
@@ -374,6 +494,7 @@ def lookup_challenge_by_join_cd(
         owner=_to_owner_brief(owner),
         member_count=_member_count(db, challenge.chal_id),
         auth_yn=chosen.auth_yn,  # type: ignore[arg-type]
+        auth_set=_to_auth_set_dtos(challenge),
         is_member=is_member,
         is_owner=is_owner,
     )
@@ -731,16 +852,18 @@ def list_promises(
     return result
 
 
-def create_cert(
+def _get_today_promise_for_cert(
     db: Session,
     *,
     chal_id: str,
     user_id: str,
-    content: str,
-) -> CertDto:
+    auth_tp: int,
+) -> tuple[Chal, ChalPromise, date]:
+    """인증 제출 전 공통 검증을 수행하고 (챌린지, 약속, 오늘 날짜)를 반환한다."""
     challenge = _get_challenge(db, chal_id)
     _require_member(db, challenge, user_id)
     _require_cert_allowed(challenge)
+    _require_auth_tp_enabled(challenge, auth_tp)
 
     promise = db.scalar(
         select(ChalPromise).where(
@@ -755,72 +878,131 @@ def create_cert(
     if not is_cert_day(promise, cert_date):
         raise AppError(423, "오늘은 인증 요일이 아닙니다.")
 
-    existing = db.scalar(
-        select(ChalPromiseCert).where(
-            ChalPromiseCert.promise_id == promise.promise_id,
-            ChalPromiseCert.cert_date == cert_date,
-        )
-    )
-    if existing is not None:
-        if existing.status == "uploaded":
-            raise AppError(409, "오늘 인증을 이미 업로드했습니다.")
-        existing.status = "uploaded"
-        existing.content = content
-        existing.updated_at = now_kst().replace(tzinfo=None)
-        db.commit()
-        db.refresh(existing)
-        return _to_cert_dto(existing)
-
-    cert = ChalPromiseCert(
-        promise_id=promise.promise_id,
-        cert_date=cert_date,
-        content=content,
-        status="uploaded",
-    )
-    db.add(cert)
-    db.commit()
-    db.refresh(cert)
-    return _to_cert_dto(cert)
+    return challenge, promise, cert_date
 
 
-def update_cert(
+def _get_or_create_today_cert(
     db: Session,
     *,
-    chal_id: str,
-    user_id: str,
+    promise: ChalPromise,
     cert_date: date,
-    content: str,
-) -> CertDto:
-    challenge = _get_challenge(db, chal_id)
-    _require_member(db, challenge, user_id)
-    _require_cert_allowed(challenge)
-
-    if cert_date != today_kst():
-        raise AppError(423, "당일 인증만 수정할 수 있습니다.")
-
-    promise = db.scalar(
-        select(ChalPromise).where(
-            ChalPromise.chal_id == chal_id,
-            ChalPromise.user_id == user_id,
-        )
-    )
-    if promise is None:
-        raise AppError(404, "약속을 찾을 수 없습니다.")
-
+) -> ChalPromiseCert:
     cert = db.scalar(
         select(ChalPromiseCert).where(
             ChalPromiseCert.promise_id == promise.promise_id,
             ChalPromiseCert.cert_date == cert_date,
         )
     )
-    if cert is None or cert.status != "uploaded":
-        raise AppError(404, "수정할 인증 기록이 없습니다.")
+    if cert is None:
+        cert = ChalPromiseCert(
+            promise_id=promise.promise_id,
+            cert_date=cert_date,
+            status="missed",
+        )
+        db.add(cert)
+        db.flush()
+    return cert
 
-    cert.content = content
+
+def submit_text_cert(
+    db: Session,
+    *,
+    chal_id: str,
+    user_id: str,
+    content: str,
+) -> CertDto:
+    challenge, promise, cert_date = _get_today_promise_for_cert(
+        db, chal_id=chal_id, user_id=user_id, auth_tp=AUTH_TP_TEXT
+    )
+
+    cert = _get_or_create_today_cert(db, promise=promise, cert_date=cert_date)
+    cert.text_content = content
+    cert.text_uploaded_at = now_kst().replace(tzinfo=None)
     cert.updated_at = now_kst().replace(tzinfo=None)
+    _recompute_cert_status(challenge, cert)
+
     db.commit()
     db.refresh(cert)
-    return _to_cert_dto(cert)
+    return _to_cert_dto(cert, chal_id)
+
+
+def submit_file_cert(
+    db: Session,
+    *,
+    chal_id: str,
+    user_id: str,
+    auth_tp: int,
+    filename: str | None,
+    content: bytes,
+) -> CertDto:
+    if auth_tp not in (AUTH_TP_IMAGE, AUTH_TP_VIDEO):
+        raise AppError(400, "파일 업로드가 지원되지 않는 인증 타입입니다.")
+
+    challenge, promise, cert_date = _get_today_promise_for_cert(
+        db, chal_id=chal_id, user_id=user_id, auth_tp=auth_tp
+    )
+
+    saved = save_upload(auth_tp, filename=filename, content=content)
+    cert = _get_or_create_today_cert(db, promise=promise, cert_date=cert_date)
+
+    now = now_kst().replace(tzinfo=None)
+    if auth_tp == AUTH_TP_IMAGE:
+        old = cert.image_file_name
+        cert.image_org_name = saved.original_name
+        cert.image_file_name = saved.stored_name
+        cert.image_size = saved.size
+        cert.image_uploaded_at = now
+        if old and old != saved.stored_name:
+            delete_file(AUTH_TP_IMAGE, old)
+    else:
+        old = cert.video_file_name
+        cert.video_org_name = saved.original_name
+        cert.video_file_name = saved.stored_name
+        cert.video_size = saved.size
+        cert.video_uploaded_at = now
+        if old and old != saved.stored_name:
+            delete_file(AUTH_TP_VIDEO, old)
+
+    cert.updated_at = now
+    _recompute_cert_status(challenge, cert)
+
+    db.commit()
+    db.refresh(cert)
+    return _to_cert_dto(cert, chal_id)
+
+
+def get_cert_file_path(
+    db: Session,
+    *,
+    chal_id: str,
+    user_id: str,
+    auth_tp: int,
+    file_name: str,
+):
+    """인증 첨부파일 다운로드 경로를 반환한다. (챌린지 멤버만 접근 가능)"""
+    if auth_tp not in (AUTH_TP_IMAGE, AUTH_TP_VIDEO):
+        raise AppError(404, "파일을 찾을 수 없습니다.")
+
+    challenge = _get_challenge(db, chal_id)
+    _require_member(db, challenge, user_id)
+
+    name_column = (
+        ChalPromiseCert.image_file_name
+        if auth_tp == AUTH_TP_IMAGE
+        else ChalPromiseCert.video_file_name
+    )
+    cert = db.scalar(
+        select(ChalPromiseCert)
+        .join(ChalPromise, ChalPromise.promise_id == ChalPromiseCert.promise_id)
+        .where(
+            ChalPromise.chal_id == chal_id,
+            name_column == file_name,
+        )
+    )
+    if cert is None:
+        raise AppError(404, "파일을 찾을 수 없습니다.")
+
+    return resolve_file_path(auth_tp, file_name)
 
 
 def list_my_certs(
@@ -852,7 +1034,7 @@ def list_my_certs(
         query = query.where(ChalPromiseCert.cert_date <= to_date)
 
     certs = db.scalars(query.order_by(ChalPromiseCert.cert_date.desc())).all()
-    return [_to_cert_dto(cert) for cert in certs]
+    return [_to_cert_dto(cert, chal_id) for cert in certs]
 
 
 def list_all_certs(
@@ -893,7 +1075,7 @@ def list_all_certs(
             cert_rows = db.scalars(
                 query.order_by(ChalPromiseCert.cert_date.desc())
             ).all()
-            certs = [_to_cert_dto(cert) for cert in cert_rows]
+            certs = [_to_cert_dto(cert, chal_id) for cert in cert_rows]
 
         result.append(
             MemberCertsDto(

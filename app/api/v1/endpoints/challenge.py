@@ -1,17 +1,20 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.decorators import require_auth
+from app.core.challenge_constants import AUTH_TP_IMAGE, AUTH_TP_VIDEO
 from app.core.exceptions import AppError
+from app.core.file_storage import guess_media_type
 from app.core.validators import validate_join_cd
 from app.db.session import get_db
 from app.schemas.challenge import (
-    CreateCertRequest,
     CreateChallengeRequest,
     JoinChallengeRequest,
     StartChallengeRequest,
-    UpdateCertRequest,
+    SubmitTextCertRequest,
     UpdateChallengeRequest,
+    UpsertAuthSetRequest,
     UpsertJoinInfoRequest,
     UpsertPromiseRequest,
 )
@@ -34,6 +37,7 @@ def create_challenge(
         owner=current_user,
         title=body.title,
         desc=body.desc,
+        auth_set=body.auth_set,
     )
     return ApiResponse(
         code=201,
@@ -256,6 +260,28 @@ def regenerate_join_cd(
     )
 
 
+@router.put("/{chal_id}/auth-set", response_model=ApiResponse)
+@require_auth
+def upsert_auth_set(
+    chal_id: str,
+    body: UpsertAuthSetRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    user_id = challenge_service.resolve_user_id(db, current_user)
+    challenge = challenge_service.upsert_auth_set(
+        db,
+        chal_id=chal_id,
+        user_id=user_id,
+        auth_set=body.auth_set,
+    )
+    return ApiResponse(
+        code=200,
+        message="인증 타입 설정이 저장되었습니다.",
+        data=challenge.model_dump(mode="json"),
+    )
+
+
 @router.delete("/{chal_id}/members/me", response_model=ApiResponse)
 @require_auth
 def leave_challenge(
@@ -339,16 +365,16 @@ def list_promises(
     )
 
 
-@router.post("/{chal_id}/promise/me/cert", response_model=ApiResponse)
+@router.post("/{chal_id}/promise/me/cert/text", response_model=ApiResponse)
 @require_auth
-def create_cert(
+def submit_text_cert(
     chal_id: str,
-    body: CreateCertRequest,
+    body: SubmitTextCertRequest,
     db: Session = Depends(get_db),
     current_user: UserDto = None,  # type: ignore[assignment]
 ) -> ApiResponse:
     user_id = challenge_service.resolve_user_id(db, current_user)
-    cert = challenge_service.create_cert(
+    cert = challenge_service.submit_text_cert(
         db,
         chal_id=chal_id,
         user_id=user_id,
@@ -356,36 +382,82 @@ def create_cert(
     )
     return ApiResponse(
         code=201,
-        message="인증이 등록되었습니다.",
+        message="텍스트 인증이 등록되었습니다.",
         data=cert.model_dump(mode="json"),
     )
 
 
-@router.patch("/{chal_id}/promise/me/cert/{cert_date}", response_model=ApiResponse)
+@router.post("/{chal_id}/promise/me/cert/image", response_model=ApiResponse)
 @require_auth
-def update_cert(
+async def submit_image_cert(
     chal_id: str,
-    cert_date: str,
-    body: UpdateCertRequest,
+    file: UploadFile = File(..., description="이미지 파일"),
     db: Session = Depends(get_db),
     current_user: UserDto = None,  # type: ignore[assignment]
 ) -> ApiResponse:
-    from datetime import date as date_type
-
+    content = await file.read()
     user_id = challenge_service.resolve_user_id(db, current_user)
-    parsed_date = date_type.fromisoformat(cert_date)
-    cert = challenge_service.update_cert(
+    cert = challenge_service.submit_file_cert(
         db,
         chal_id=chal_id,
         user_id=user_id,
-        cert_date=parsed_date,
-        content=body.content,
+        auth_tp=AUTH_TP_IMAGE,
+        filename=file.filename,
+        content=content,
     )
     return ApiResponse(
-        code=200,
-        message="인증이 수정되었습니다.",
+        code=201,
+        message="이미지 인증이 등록되었습니다.",
         data=cert.model_dump(mode="json"),
     )
+
+
+@router.post("/{chal_id}/promise/me/cert/video", response_model=ApiResponse)
+@require_auth
+async def submit_video_cert(
+    chal_id: str,
+    file: UploadFile = File(..., description="비디오 파일"),
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    content = await file.read()
+    user_id = challenge_service.resolve_user_id(db, current_user)
+    cert = challenge_service.submit_file_cert(
+        db,
+        chal_id=chal_id,
+        user_id=user_id,
+        auth_tp=AUTH_TP_VIDEO,
+        filename=file.filename,
+        content=content,
+    )
+    return ApiResponse(
+        code=201,
+        message="비디오 인증이 등록되었습니다.",
+        data=cert.model_dump(mode="json"),
+    )
+
+
+@router.get(
+    "/{chal_id}/certs/file/{auth_tp}/{file_name}",
+    include_in_schema=True,
+)
+@require_auth
+def download_cert_file(
+    chal_id: str,
+    auth_tp: int,
+    file_name: str,
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> FileResponse:
+    user_id = challenge_service.resolve_user_id(db, current_user)
+    path = challenge_service.get_cert_file_path(
+        db,
+        chal_id=chal_id,
+        user_id=user_id,
+        auth_tp=auth_tp,
+        file_name=file_name,
+    )
+    return FileResponse(path, media_type=guess_media_type(file_name))
 
 
 @router.get("/{chal_id}/promise/me/certs", response_model=ApiResponse)

@@ -52,6 +52,11 @@ class Chal(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    auth_sets: Mapped[list["ChalAuthSet"]] = relationship(
+        back_populates="challenge",
+        cascade="all, delete-orphan",
+        order_by="ChalAuthSet.auth_tp",
+    )
     members: Mapped[list["ChalUser"]] = relationship(
         back_populates="challenge",
         cascade="all, delete-orphan",
@@ -80,6 +85,35 @@ class ChalJoinInfo(Base):
     )
 
     challenge: Mapped["Chal"] = relationship(back_populates="join_info")
+
+
+class ChalAuthSet(Base):
+    """챌린지 인증 타입 설정 (1: 텍스트, 2: 이미지, 3: 비디오)."""
+
+    __tablename__ = "chal_auth_set"
+    __table_args__ = (
+        UniqueConstraint("chal_id", "auth_tp", name="uq_chal_auth_set_chal_tp"),
+    )
+
+    auth_set_id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        autoincrement=True,
+    )
+    chal_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("chal.chal_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    auth_tp: Mapped[int] = mapped_column(Integer, nullable=False)
+    required: Mapped[str] = mapped_column(String(1), nullable=False, default="N")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    challenge: Mapped["Chal"] = relationship(back_populates="auth_sets")
 
 
 class ChalUser(Base):
@@ -211,8 +245,24 @@ class ChalPromiseCert(Base):
         nullable=False,
     )
     cert_date: Mapped[date] = mapped_column(Date, nullable=False)
-    content: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
+
+    # 텍스트 인증 (auth_tp=1)
+    text_content: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    text_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # 이미지 인증 (auth_tp=2) - org_name은 기록용, file_name은 실제 저장된 uuid4 파일명
+    image_org_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    image_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    image_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # 비디오 인증 (auth_tp=3)
+    video_org_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    video_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    video_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    video_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),
