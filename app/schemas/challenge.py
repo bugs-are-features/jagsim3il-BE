@@ -300,6 +300,7 @@ class ChallengeDto(BaseModel):
 class ChallengeSummaryDto(BaseModel):
     chal_id: str
     title: str
+    desc: str
     status: ChallengeStatus
     start_dt: str | None
     end_dt: str | None

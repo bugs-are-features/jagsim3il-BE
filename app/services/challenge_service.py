@@ -145,11 +145,16 @@ def _require_cert_allowed(challenge: Chal) -> None:
 
 
 def _to_member_dto(member: ChalUser) -> MemberDto:
+    profile_url = (
+        get_settings().build_public_url(member.user.profile_url)
+        if member.user.profile_url
+        else None
+    )
     return MemberDto(
         user_id=member.user.user_id,
         id=member.user.id,
         alias=member.user.alias,
-        profile_url=member.user.profile_url,
+        profile_url=profile_url,
         joined_at=member.created_at,
     )
 
@@ -262,6 +267,7 @@ def _to_challenge_summary_dto(
     return ChallengeSummaryDto(
         chal_id=challenge.chal_id,
         title=challenge.title,
+        desc=challenge.description,
         status=get_challenge_status(challenge),
         start_dt=challenge.start_dt,
         end_dt=challenge.end_dt,
@@ -556,8 +562,6 @@ def start_challenge(
 
     if not challenge.penalty_desc:
         raise AppError(422, "패널티 설명을 설정해야 시작할 수 있습니다.")
-    if challenge.join_info is None:
-        raise AppError(422, "가입 코드를 설정해야 시작할 수 있습니다.")
     if _member_count(db, chal_id) < 1:
         raise AppError(422, "멤버가 없어 시작할 수 없습니다.")
 

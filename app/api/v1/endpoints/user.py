@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, Form, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy.orm import Session
 
 from app.api.decorators import require_auth
@@ -14,10 +14,12 @@ from app.core.reset_password_page import (
 from app.core.verify_email_page import verify_email_html_response
 from app.db.session import get_db
 from app.schemas.response import ApiResponse
+from app.core.file_storage import guess_media_type
 from app.schemas.user import (
     LoginRequest,
     RegisterRequest,
     RequestPasswordResetRequest,
+    UpdateProfileRequest,
     UserDto,
 )
 from app.services import user_service
@@ -222,3 +224,49 @@ def get_user(current_user: UserDto) -> ApiResponse:
         message="유저 정보 조회 성공",
         data=current_user.model_dump(mode="json"),
     )
+
+
+@router.patch("/profile", response_model=ApiResponse)
+@require_auth
+def update_profile(
+    body: UpdateProfileRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    user = user_service.update_profile_alias(
+        db,
+        login_id=current_user.id,
+        alias=body.alias,
+    )
+    return ApiResponse(
+        code=200,
+        message="프로필이 수정되었습니다.",
+        data=user.model_dump(mode="json"),
+    )
+
+
+@router.post("/profile/image", response_model=ApiResponse)
+@require_auth
+async def upload_profile_image(
+    file: UploadFile = File(..., description="프로필 이미지"),
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    content = await file.read()
+    user = user_service.upload_profile_image(
+        db,
+        login_id=current_user.id,
+        filename=file.filename,
+        content=content,
+    )
+    return ApiResponse(
+        code=200,
+        message="프로필 사진이 등록되었습니다.",
+        data=user.model_dump(mode="json"),
+    )
+
+
+@router.get("/profile/image/{file_name}", include_in_schema=True)
+def get_profile_image(file_name: str) -> FileResponse:
+    path = user_service.get_profile_image_path(file_name)
+    return FileResponse(path, media_type=guess_media_type(file_name))

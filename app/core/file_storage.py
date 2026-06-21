@@ -21,6 +21,9 @@ STORAGE_FULL_CODE = 507
 
 _IMAGE_DIR = "images"
 _VIDEO_DIR = "videos"
+_PROFILE_DIR = "profiles"
+
+PROFILE_MAX_BYTES = 5 * 1024 * 1024  # 5MB
 
 
 @dataclass(frozen=True)
@@ -164,4 +167,62 @@ def delete_file(auth_tp: int, stored_name: str | None) -> None:
         return
     safe_name = Path(stored_name).name
     path = _category_dir(auth_tp) / safe_name
+    path.unlink(missing_ok=True)
+
+
+def _profile_dir() -> Path:
+    directory = get_storage_root() / _PROFILE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def save_profile_image(*, filename: str | None, content: bytes) -> SavedFile:
+    """프로필 이미지를 검증하고 uuid4 파일명으로 저장한다."""
+    check_disk_capacity()
+
+    ext = _extract_extension(filename)
+    if ext not in IMAGE_EXTENSIONS:
+        raise AppError(
+            400,
+            f"허용되지 않는 확장자입니다. 가능: {', '.join(sorted(IMAGE_EXTENSIONS))}",
+        )
+
+    size = len(content)
+    if size == 0:
+        raise AppError(400, "빈 파일은 업로드할 수 없습니다.")
+    if size > PROFILE_MAX_BYTES:
+        raise AppError(
+            413,
+            f"프로필 이미지 용량은 최대 {PROFILE_MAX_BYTES // (1024 * 1024)}MB까지 가능합니다.",
+        )
+
+    if not _check_image_magic(content[:16]):
+        raise AppError(400, "파일 형식이 확장자와 일치하지 않습니다.")
+
+    stored_name = f"{uuid.uuid4().hex}.{ext}"
+    target = _profile_dir() / stored_name
+    target.write_bytes(content)
+
+    return SavedFile(
+        stored_name=stored_name,
+        original_name=Path(filename or stored_name).name,
+        size=size,
+    )
+
+
+def resolve_profile_path(stored_name: str) -> Path:
+    safe_name = Path(stored_name).name
+    if safe_name != stored_name:
+        raise AppError(404, "파일을 찾을 수 없습니다.")
+    path = _profile_dir() / safe_name
+    if not path.is_file():
+        raise AppError(404, "파일을 찾을 수 없습니다.")
+    return path
+
+
+def delete_profile_file(stored_name: str | None) -> None:
+    if not stored_name:
+        return
+    safe_name = Path(stored_name).name
+    path = _profile_dir() / safe_name
     path.unlink(missing_ok=True)

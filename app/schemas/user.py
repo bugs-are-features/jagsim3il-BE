@@ -90,6 +90,23 @@ class RequestPasswordResetRequest(BaseModel):
         return normalize_email(value)
 
 
+class UpdateProfileRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "alias": "새닉네임",
+            }
+        }
+    )
+
+    alias: str = Field(..., description="닉네임")
+
+    @field_validator("alias", mode="before")
+    @classmethod
+    def check_alias(cls, value: str) -> str:
+        return validate_alias(value)
+
+
 class UserDto(BaseModel):
     id: str
     alias: str

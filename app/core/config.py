@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +48,16 @@ class Settings(BaseSettings):
     def build_reset_password_url(self, token: str) -> str:
         base = self.app_base_url.rstrip("/")
         return f"{base}/api/v1/user/reset-password?token={token}"
+
+    def build_profile_image_path(self, stored_name: str) -> str:
+        safe_name = Path(stored_name).name
+        return f"/api/v1/user/profile/image/{safe_name}"
+
+    def build_public_url(self, path: str) -> str:
+        base = self.app_base_url.rstrip("/")
+        if path.startswith("/"):
+            return f"{base}{path}"
+        return f"{base}/{path}"
 
     @property
     def database_url(self) -> str:

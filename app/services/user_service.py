@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.file_storage import delete_profile_file, resolve_profile_path, save_profile_image
 from app.core.security import hash_password, verify_password
 from app.core.uuid_utils import generate_uuid4
 from app.models.user import (
@@ -162,12 +163,24 @@ def reset_password_with_token(db: Session, token: str, new_password: str) -> Non
     db.commit()
 
 
+def _profile_stored_name(profile_url: str | None) -> str | None:
+    if not profile_url:
+        return None
+    prefix = "/api/v1/user/profile/image/"
+    if profile_url.startswith(prefix):
+        return profile_url[len(prefix) :]
+    return profile_url.rsplit("/", 1)[-1] or None
+
+
 def _to_user_dto(user: User) -> UserDto:
+    settings = get_settings()
+    profile_url = (
+        settings.build_public_url(user.profile_url) if user.profile_url else None
+    )
     return UserDto(
         id=user.id,
-        email=user.email,
         alias=user.alias,
-        profile_url=user.profile_url,
+        profile_url=profile_url,
         created_at=user.created_at,
     )
 
@@ -325,6 +338,45 @@ def logout_user(db: Session, session_id: str) -> None:
 
     db.add(SessionDisable(session_id=session_id, reason="logout"))
     db.commit()
+
+
+def update_profile_alias(db: Session, *, login_id: str, alias: str) -> UserDto:
+    user = db.scalar(select(User).where(User.id == login_id))
+    if user is None:
+        raise AppError(404, "유저를 찾을 수 없습니다.")
+
+    user.alias = alias
+    db.commit()
+    db.refresh(user)
+    return _to_user_dto(user)
+
+
+def upload_profile_image(
+    db: Session,
+    *,
+    login_id: str,
+    filename: str | None,
+    content: bytes,
+) -> UserDto:
+    user = db.scalar(select(User).where(User.id == login_id))
+    if user is None:
+        raise AppError(404, "유저를 찾을 수 없습니다.")
+
+    old_stored_name = _profile_stored_name(user.profile_url)
+    saved = save_profile_image(filename=filename, content=content)
+    settings = get_settings()
+    user.profile_url = settings.build_profile_image_path(saved.stored_name)
+    db.commit()
+
+    if old_stored_name:
+        delete_profile_file(old_stored_name)
+
+    db.refresh(user)
+    return _to_user_dto(user)
+
+
+def get_profile_image_path(stored_name: str):
+    return resolve_profile_path(stored_name)
 
 
 def get_user_by_token(db: Session, token: str) -> UserDto:
