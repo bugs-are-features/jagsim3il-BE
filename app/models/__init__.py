@@ -1,4 +1,12 @@
 from app.db.base import Base
+from app.models.challenge import (
+    Chal,
+    ChalJoinInfo,
+    ChalPromise,
+    ChalPromiseCert,
+    ChalPromiseHistory,
+    ChalUser,
+)
 from app.models.user import (
     EmailValidate,
     PasswordReset,
@@ -16,4 +24,10 @@ __all__ = [
     "PasswordResetAttempt",
     "Session",
     "SessionDisable",
+    "Chal",
+    "ChalJoinInfo",
+    "ChalUser",
+    "ChalPromise",
+    "ChalPromiseHistory",
+    "ChalPromiseCert",
 ]

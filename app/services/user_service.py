@@ -57,7 +57,7 @@ def _enforce_password_reset_rate_limit(db: Session, email: str) -> None:
         if last_attempt_at > one_min_ago:
             raise AppError(
                 429,
-                f"재설정 요청은 {int((last_attempt_at + timedelta(minutes=PASSWORD_RESET_RESEND_COOLDOWN_MINUTES) - now).seconds)}초 후에 다시 시도할 수 있습니다.",
+                f"재설정 요청은 {int((last_attempt_at + timedelta(minutes=PASSWORD_RESET_RESEND_COOLDOWN_MINUTES) - now).seconds + 1)}초 후에 다시 시도할 수 있습니다.",
            
             )
 

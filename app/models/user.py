@@ -38,6 +38,16 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    owned_challenges: Mapped[list["Chal"]] = relationship(
+        back_populates="owner",
+        foreign_keys="Chal.owner_user_id",
+    )
+    challenge_memberships: Mapped[list["ChalUser"]] = relationship(
+        back_populates="user",
+    )
+    promises: Mapped[list["ChalPromise"]] = relationship(
+        back_populates="user",
+    )
 
 
 class EmailValidate(Base):
