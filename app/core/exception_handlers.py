@@ -1,18 +1,62 @@
+import logging
+
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.exceptions import AppError
 from app.schemas.response import ApiResponse
 
+logger = logging.getLogger(__name__)
 
-async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
-    status_code = exc.code if 400 <= exc.code < 600 else 400
-    body = ApiResponse(code=exc.code, message=exc.message)
+UNKNOWN_ERROR_MESSAGE = "Unknown Error"
+
+HTTP_STATUS_MESSAGES: dict[int, str] = {
+    400: "Invalid Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    408: "Request Timeout",
+    409: "Conflict",
+    429: "Too Many Requests",
+    500: "Internal Server Error",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
+}
+
+
+def _api_error_response(status_code: int, message: str) -> JSONResponse:
+    body = ApiResponse(code=status_code, message=message)
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(exclude_none=True),
     )
+
+
+async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
+    status_code = exc.code if 400 <= exc.code < 600 else 400
+    return _api_error_response(status_code, exc.message)
+
+
+async def http_exception_handler(
+    _request: Request,
+    exc: StarletteHTTPException,
+) -> JSONResponse:
+    status_code = exc.status_code
+    message = HTTP_STATUS_MESSAGES.get(status_code, UNKNOWN_ERROR_MESSAGE)
+    if status_code >= 500:
+        logger.error("HTTP %s: %s", status_code, exc.detail)
+    return _api_error_response(status_code, message)
+
+
+async def unhandled_exception_handler(
+    _request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    logger.exception("Unhandled exception")
+    return _api_error_response(500, UNKNOWN_ERROR_MESSAGE)
 
 
 def _clean_validation_message(msg: str) -> str:
@@ -46,7 +90,4 @@ async def validation_error_handler(
 ) -> JSONResponse:
     message, field_errors = _format_validation_errors(exc.errors())
     body = ApiResponse(code=422, message=message, data=field_errors)
-    return JSONResponse(
-        status_code=422,
-        content=body.model_dump(exclude_none=True),
-    )
+    return JSONResponse(status_code=422, content=body.model_dump(exclude_none=True))

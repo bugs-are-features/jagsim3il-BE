@@ -8,7 +8,14 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.api.v1.router import router as v1_router
 from app.core.config import get_settings
-from app.core.exception_handlers import app_error_handler, validation_error_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.exception_handlers import (
+    app_error_handler,
+    http_exception_handler,
+    unhandled_exception_handler,
+    validation_error_handler,
+)
 from app.core.exceptions import AppError
 from app.core.favicon import favicon_response
 from app.core.home_page import home_html_response
@@ -24,6 +31,8 @@ app = FastAPI(
 
 app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(RequestValidationError, validation_error_handler)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 app.add_middleware(
     ProxyHeadersMiddleware,
