@@ -55,6 +55,7 @@ from app.schemas.challenge import (
     PromiseDto,
 )
 from app.schemas.user import UserDto
+from app.services import notification_service
 
 
 def _get_user(db: Session, user_id: str) -> User:
@@ -583,6 +584,11 @@ def start_challenge(
     challenge.started_at = now_kst().replace(tzinfo=None)
     db.commit()
     db.refresh(challenge)
+    notification_service.notify_challenge_started(
+        db,
+        challenge=challenge,
+        actor_user_id=user_id,
+    )
     return _to_challenge_dto(db, challenge, viewer_user_id=user_id)
 
 
@@ -609,6 +615,11 @@ def end_challenge(
     challenge.end_tm = end_tm
     db.commit()
     db.refresh(challenge)
+    notification_service.notify_challenge_ended(
+        db,
+        challenge=challenge,
+        actor_user_id=user_id,
+    )
     return _to_challenge_dto(db, challenge, viewer_user_id=user_id)
 
 
@@ -713,6 +724,11 @@ def join_challenge(
     db.add(member)
     db.commit()
     db.refresh(member)
+    notification_service.notify_challenge_member_joined(
+        db,
+        challenge=challenge,
+        member_user_id=user_id,
+    )
     return JoinResultDto(chal_id=chal_id, joined_at=member.created_at)
 
 
@@ -927,6 +943,11 @@ def submit_text_cert(
 
     db.commit()
     db.refresh(cert)
+    notification_service.notify_cert_submitted(
+        db,
+        challenge=challenge,
+        cert_user_id=user_id,
+    )
     return _to_cert_dto(cert, chal_id)
 
 
@@ -972,6 +993,11 @@ def submit_file_cert(
 
     db.commit()
     db.refresh(cert)
+    notification_service.notify_cert_submitted(
+        db,
+        challenge=challenge,
+        cert_user_id=user_id,
+    )
     return _to_cert_dto(cert, chal_id)
 
 

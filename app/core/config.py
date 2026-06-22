@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_use_tls: bool = True
 
+    push_enabled: bool = False
+    expo_access_token: str = ""
+
     @property
     def smtp_sender(self) -> str:
         return self.smtp_from or self.smtp_user

@@ -48,6 +48,10 @@ class User(Base):
     promises: Mapped[list["ChalPromise"]] = relationship(
         back_populates="user",
     )
+    push_tokens: Mapped[list["PushToken"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class EmailValidate(Base):

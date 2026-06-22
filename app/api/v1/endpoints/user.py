@@ -15,6 +15,7 @@ from app.core.verify_email_page import verify_email_html_response
 from app.db.session import get_db
 from app.schemas.response import ApiResponse
 from app.core.file_storage import guess_media_type
+from app.schemas.push_token import RegisterPushTokenRequest
 from app.schemas.user import (
     LoginRequest,
     RegisterRequest,
@@ -22,7 +23,7 @@ from app.schemas.user import (
     UpdateProfileRequest,
     UserDto,
 )
-from app.services import user_service
+from app.services import push_token_service, user_service
 
 router = APIRouter(prefix="/user", tags=["user"])
 
@@ -270,3 +271,35 @@ async def upload_profile_image(
 def get_profile_image(file_name: str) -> FileResponse:
     path = user_service.get_profile_image_path(file_name)
     return FileResponse(path, media_type=guess_media_type(file_name))
+
+
+@router.put("/push-token", response_model=ApiResponse)
+@require_auth
+def register_push_token(
+    body: RegisterPushTokenRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    push_token_service.register_push_token(
+        db,
+        login_id=current_user.id,
+        token=body.expo_push_token,
+        device_id=body.device_id,
+        platform=body.platform,
+    )
+    return ApiResponse(code=200, message="푸시 토큰이 등록되었습니다.")
+
+
+@router.delete("/push-token", response_model=ApiResponse)
+@require_auth
+def unregister_push_token(
+    expo_push_token: str = Query(..., description="Expo Push Token"),
+    db: Session = Depends(get_db),
+    current_user: UserDto = None,  # type: ignore[assignment]
+) -> ApiResponse:
+    push_token_service.unregister_push_token(
+        db,
+        login_id=current_user.id,
+        token=expo_push_token,
+    )
+    return ApiResponse(code=200, message="푸시 토큰이 삭제되었습니다.")

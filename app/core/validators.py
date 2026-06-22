@@ -217,3 +217,18 @@ def validate_challenge_period(
     if end_at < now_kst():
         raise ValueError("종료 일시는 현재 시간 이후여야 합니다.")
 
+
+EXPO_PUSH_TOKEN_PATTERN = re.compile(
+    r"^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$"
+)
+
+
+def validate_expo_push_token(value: str) -> str:
+    normalized = value.strip()
+    if not EXPO_PUSH_TOKEN_PATTERN.fullmatch(normalized):
+        raise ValueError(
+            "Expo Push Token 형식이 올바르지 않습니다. "
+            "ExponentPushToken[...] 또는 ExpoPushToken[...] 형태여야 합니다."
+        )
+    return normalized
+

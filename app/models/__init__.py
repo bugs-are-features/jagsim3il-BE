@@ -8,6 +8,7 @@ from app.models.challenge import (
     ChalPromiseHistory,
     ChalUser,
 )
+from app.models.push_token import PushToken
 from app.models.user import (
     EmailValidate,
     PasswordReset,
@@ -32,4 +33,5 @@ __all__ = [
     "ChalPromise",
     "ChalPromiseHistory",
     "ChalPromiseCert",
+    "PushToken",
 ]
